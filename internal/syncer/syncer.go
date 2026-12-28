@@ -50,7 +50,7 @@ func New(cfg *config.Config, gh *githubapi.Client, cma *contentful.Client, write
 // Plan works out the projects of the site: the numbered repositories in their
 // order, the first MaxFeatured of them featured. A project already on the site
 // keeps its texts and links; OpenAI writes the missing ones, or all of them
-// with ForceUpdate. The description in the list is the short one on the site.
+// with ForceUpdate.
 func (s *Syncer) Plan(ctx context.Context) (*Plan, error) {
 	list, err := s.cma.GetRepositories(ctx)
 	if err != nil {
@@ -75,30 +75,54 @@ func (s *Syncer) Plan(ctx context.Context) (*Plan, error) {
 		return nil, err
 	}
 
-	plan := &Plan{Ignored: ignored, read: site}
-	kept := make(map[string]bool, len(chosen))
+	projects := make([]contentful.Project, 0, len(chosen))
+	var rewritten []string
 	for i, repo := range chosen {
-		project, onSite := current[repo.Name]
+		project := current[repo.Name]
 		if text, ok := written[repo.Name]; ok {
 			project = merge(project, text)
-			plan.Written = append(plan.Written, repo.Name)
-		}
-		if !onSite {
-			plan.Added = append(plan.Added, repo.Name)
-		}
-		if repo.Description != "" {
-			project.ShortDescription = repo.Description
+			rewritten = append(rewritten, repo.Name)
 		}
 		project.Featured = i < s.cfg.MaxFeatured
-		plan.Projects = append(plan.Projects, project)
-		kept[repo.Name] = true
+		projects = append(projects, project)
+	}
+
+	plan := compare(site, projects)
+	plan.Written, plan.Ignored = rewritten, ignored
+	return plan, nil
+}
+
+// PlanFrom is the plan of projects already reviewed, taken as they are.
+func (s *Syncer) PlanFrom(ctx context.Context, projects []contentful.Project) (*Plan, error) {
+	if len(projects) == 0 {
+		return nil, errors.New("there are no projects to publish, leaving the site as it is")
+	}
+	site, err := s.cma.GetProjects(ctx, s.cfg.EntryID)
+	if err != nil {
+		return nil, fmt.Errorf("get projects: %w", err)
+	}
+	return compare(site, projects), nil
+}
+
+func compare(site *contentful.ProjectsResult, projects []contentful.Project) *Plan {
+	plan := &Plan{Projects: projects, read: site}
+	before := make(map[string]bool, len(site.Projects))
+	for _, p := range site.Projects {
+		before[p.Slug] = true
+	}
+	after := make(map[string]bool, len(projects))
+	for _, p := range projects {
+		after[p.Slug] = true
+		if !before[p.Slug] {
+			plan.Added = append(plan.Added, p.Slug)
+		}
 	}
 	for _, p := range site.Projects {
-		if !kept[p.Slug] {
+		if !after[p.Slug] {
 			plan.Removed = append(plan.Removed, p.Slug)
 		}
 	}
-	return plan, nil
+	return plan
 }
 
 // Publish saves the plan as the site's Projects section and publishes it. It

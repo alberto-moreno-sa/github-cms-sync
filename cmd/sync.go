@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
@@ -18,7 +17,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var forceFlag, syncDryRunFlag bool
+var (
+	forceFlag      bool
+	syncDryRunFlag bool
+	saveFlag       string
+	fromFlag       string
+)
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
@@ -45,11 +49,18 @@ var syncCmd = &cobra.Command{
 
 		// Run sync
 		s := syncer.New(cfg, ghClient, cmaClient, enricher.New(cfg.OpenAIAPIKey, cfg.OpenAIModel))
-		plan, err := s.Plan(ctx)
+		plan, err := makePlan(ctx, s, fromFlag)
 		if err != nil {
 			return fmt.Errorf("sync: %w", err)
 		}
-		printPlan(cmd.OutOrStdout(), plan)
+		if _, err := io.WriteString(cmd.OutOrStdout(), describe(plan)); err != nil {
+			return err
+		}
+		if saveFlag != "" {
+			if err := savePlan(saveFlag, plan); err != nil {
+				return err
+			}
+		}
 		if syncDryRunFlag {
 			return nil
 		}
@@ -70,36 +81,11 @@ var syncCmd = &cobra.Command{
 
 func init() {
 	syncCmd.Flags().BoolVar(&forceFlag, "force", false, "Write every text again with OpenAI")
-	syncCmd.Flags().BoolVar(&syncDryRunFlag, "dry-run", false, "Print what the site would show without saving it")
+	syncCmd.Flags().BoolVar(&syncDryRunFlag, "dry-run", false, "Print what the site would show without publishing it")
+	syncCmd.Flags().StringVar(&saveFlag, "save", "", "Keep what the site would show in this file, to publish it later with --from")
+	syncCmd.Flags().StringVar(&fromFlag, "from", "", "Publish the projects kept in this file as they are, without writing texts again")
+	syncCmd.MarkFlagsMutuallyExclusive("from", "force")
 	rootCmd.AddCommand(syncCmd)
-}
-
-func printPlan(w io.Writer, plan *syncer.Plan) {
-	var out strings.Builder
-	fmt.Fprintln(&out, "The site would show:")
-	for i, p := range plan.Projects {
-		place := "featured"
-		if !p.Featured {
-			place = "more projects"
-		}
-		fmt.Fprintf(&out, "%3d. %s (%s): %s\n", i+1, p.Slug, place, p.ShortDescription)
-	}
-	for _, line := range []struct {
-		label string
-		names []string
-	}{
-		{"New on the site", plan.Added},
-		{"Written by OpenAI", plan.Written},
-		{"Leaving the site", plan.Removed},
-		{"Half marked, ignored", plan.Ignored},
-	} {
-		if len(line.names) > 0 {
-			fmt.Fprintf(&out, "%s: %s\n", line.label, strings.Join(line.names, ", "))
-		}
-	}
-	if _, err := io.WriteString(w, out.String()); err != nil {
-		log.Printf("WARNING: could not print the plan: %v", err)
-	}
 }
 
 func recordBuildLog(ctx context.Context, cmaClient *contentful.Client, cfg *config.Config, stats *syncer.SyncStats) {

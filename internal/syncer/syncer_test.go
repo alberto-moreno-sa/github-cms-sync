@@ -50,7 +50,7 @@ func (s *services) answer(r *http.Request, body string) string {
 		}
 		return fmt.Sprintf(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":%s}]}]}`, text)
 	case strings.HasSuffix(path, "/repos"):
-		return `[{"name":"a","html_url":"https://github.com/me/a","homepage":"https://a.example","pushed_at":"2026-01-01T00:00:00Z"}]`
+		return `[{"name":"a","html_url":"https://github.com/me/a","homepage":"https://a.example","pushed_at":"2026-01-01T00:00:00Z"},{"name":"b","html_url":"https://github.com/me/b","pushed_at":"2025-01-01T00:00:00Z"}]`
 	case strings.HasSuffix(path, "/languages"):
 		return `{"Go":10}`
 	case strings.HasSuffix(path, "/readme"):
@@ -116,8 +116,8 @@ func TestPlanShowsTheNumberedOnesAndSavesNothing(t *testing.T) {
 	if b.LongDescription != "long b" || b.LiveURL != "https://b.example" || b.ImageURL != "https://b.example/i.png" {
 		t.Errorf("what the site had was lost: %+v", b)
 	}
-	if b.ShortDescription != "my words" {
-		t.Errorf("the description edited in the list must win, got %q", b.ShortDescription)
+	if b.ShortDescription != "site text" {
+		t.Errorf("the list only explains the repository, its text is not the site's: got %q", b.ShortDescription)
 	}
 	if a.LongDescription != "ai long" || a.ShortDescription != "ai short" || a.GithubURL != "https://github.com/me/a" || a.LiveURL != "https://a.example" {
 		t.Errorf("new project: %+v", a)
@@ -141,13 +141,39 @@ func TestPlanNeedsNoOpenAIWhenTheSiteHasEveryText(t *testing.T) {
 }
 
 func TestPlanRewritesEveryTextWhenForced(t *testing.T) {
-	s, _ := syncerWith(`[{"name":"a","selected":true,"order":1}]`, config.Config{OpenAIAPIKey: "key", ForceUpdate: true})
+	s, _ := syncerWith(`[{"name":"b","selected":true,"order":1,"description":"list"}]`, config.Config{OpenAIAPIKey: "key", ForceUpdate: true})
 	plan, err := s.Plan(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(plan.Written, []string{"a"}) {
-		t.Errorf("got %v", plan.Written)
+	b := plan.Projects[0]
+	if !reflect.DeepEqual(plan.Written, []string{"b"}) || b.LongDescription != "ai long" || b.ShortDescription != "ai short" {
+		t.Errorf("written %v: %+v", plan.Written, b)
+	}
+	if b.LiveURL != "https://b.example" || b.ImageURL != "https://b.example/i.png" {
+		t.Errorf("the links set by hand were lost: %+v", b)
+	}
+}
+
+func TestPlanFromPublishesWhatWasReviewed(t *testing.T) {
+	s, fake := syncerWith(`[]`, config.Config{ForceUpdate: true})
+	reviewed := []contentful.Project{{Slug: "b", LongDescription: "as reviewed"}, {Slug: "a"}}
+
+	plan, err := s.PlanFrom(context.Background(), reviewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.Projects, reviewed) || !reflect.DeepEqual(plan.Added, []string{"a"}) || !reflect.DeepEqual(plan.Removed, []string{"old"}) {
+		t.Errorf("got %+v", plan)
+	}
+	if _, err := s.Publish(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if fake.called("POST api.openai.com") != 0 || !strings.Contains(fake.saved, "as reviewed") {
+		t.Errorf("the reviewed texts must be published as they are: %v, %s", fake.calls, fake.saved)
+	}
+	if _, err := s.PlanFrom(context.Background(), nil); err == nil {
+		t.Error("an empty file must not empty the site")
 	}
 }
 

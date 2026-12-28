@@ -18,7 +18,7 @@ import (
 const (
 	responsesURL   = "https://api.openai.com/v1/responses"
 	requestTimeout = 2 * time.Minute
-	maxReadmeChars = 6000
+	maxReadmeChars = 12000
 )
 
 const systemPrompt = `You are a technical content writer for a software engineer's portfolio website.

@@ -30,10 +30,11 @@ numbered without being selected, is left out and reported.
 
 - A project already on the site keeps its texts and links; OpenAI writes those of the new ones from
   their languages and README. `--force` writes every text again.
-- `description` in the list is the short description on the site.
+- `description` in the list only explains the repository there; it is not the text on the site.
 - The first `MAX_FEATURED` are featured, shown in full; the rest go under "More Projects".
 - **Whatever is not chosen leaves the site.** With nothing chosen, `sync` stops and changes nothing.
-- `--dry-run` prints what the site would show, without saving it.
+- `--dry-run` prints every text the site would show, without publishing it. OpenAI words them
+  differently each time, so `--save` keeps that result in a file and `--from` publishes exactly it.
 - Each run is logged in Contentful as an audit entry.
 
 ## Requirements
@@ -66,12 +67,9 @@ make build
 # Refresh the list of repositories to choose from (--dry-run prints it instead)
 go run . repositories
 
-# See what the site would show, then send it
-go run . sync --dry-run
-go run . sync
-
-# Write every text again with OpenAI
-go run . sync --force
+# Write every text with OpenAI and read the result, then publish that same result
+go run . sync --force --dry-run --save plan.json
+go run . sync --from plan.json
 ```
 
 ## CI/CD
@@ -95,6 +93,7 @@ Set these in the `production` environment of the repository:
 ```
 ├── cmd/
 │   ├── root.go          # Cobra root command
+│   ├── plan.go          # Print, keep and read back what the site would show
 │   ├── repositories.go  # Refresh the selection list
 │   └── sync.go          # Send the chosen ones to the site + build log
 ├── internal/
