@@ -1,20 +1,19 @@
 package contentful
 
-import "time"
-
 // Project represents a project entry for the CMS.
 type Project struct {
-	Name            string   `json:"name"`
-	Slug            string   `json:"slug"`
+	Name             string   `json:"name"`
+	Slug             string   `json:"slug"`
 	ShortDescription string   `json:"shortDescription"`
 	LongDescription  string   `json:"longDescription"`
-	GithubURL       string   `json:"githubUrl"`
-	Technologies    []string `json:"technologies"`
-	Highlights      []string `json:"highlights"`
-	Featured        bool     `json:"featured"`
-	Gradient        string   `json:"gradient"`
-	Category        string   `json:"category"`
-	PushedAt        time.Time `json:"-"`
+	GithubURL        string   `json:"githubUrl"`
+	LiveURL          string   `json:"liveUrl,omitempty"`
+	ImageURL         string   `json:"imageUrl,omitempty"`
+	Technologies     []string `json:"technologies"`
+	Highlights       []string `json:"highlights"`
+	Featured         bool     `json:"featured"`
+	Gradient         string   `json:"gradient"`
+	Category         string   `json:"category"`
 }
 
 // ProjectsResult holds the fetched projects along with entry metadata

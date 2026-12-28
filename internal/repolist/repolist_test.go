@@ -141,3 +141,49 @@ func TestFirstParagraph(t *testing.T) {
 		t.Errorf("long text must be cut at a word within %d runes, got %d: %q", maxDescription, n, long)
 	}
 }
+
+func TestChosenTakesOnlyTheNumberedOnesInTheirOrder(t *testing.T) {
+	list := []contentful.Repository{
+		{Name: "second", Selected: true, Order: 2},
+		{Name: "off", Selected: false, Order: 0},
+		{Name: "first", Selected: true, Order: 1},
+		{Name: "tenth", Selected: true, Order: 10},
+	}
+
+	chosen, ignored := Chosen(list)
+
+	if want := []string{"first", "second", "tenth"}; !reflect.DeepEqual(names(chosen), want) {
+		t.Errorf("got %v, want %v", names(chosen), want)
+	}
+	if len(ignored) != 0 {
+		t.Errorf("nothing here is half marked, got %v", ignored)
+	}
+}
+
+func TestChosenReportsTheHalfMarkedOnes(t *testing.T) {
+	list := []contentful.Repository{
+		{Name: "selected without a number", Selected: true, Order: 0},
+		{Name: "numbered but off", Selected: false, Order: 3},
+		{Name: "negative", Selected: true, Order: -1},
+		{Name: "ok", Selected: true, Order: 1},
+	}
+
+	chosen, ignored := Chosen(list)
+
+	if !reflect.DeepEqual(names(chosen), []string{"ok"}) {
+		t.Errorf("got %v", names(chosen))
+	}
+	if want := []string{"selected without a number", "numbered but off", "negative"}; !reflect.DeepEqual(ignored, want) {
+		t.Errorf("got %v, want %v", ignored, want)
+	}
+}
+
+func TestChosenBreaksATieByTheLatestPush(t *testing.T) {
+	chosen, _ := Chosen([]contentful.Repository{
+		{Name: "newer", Selected: true, Order: 1},
+		{Name: "older", Selected: true, Order: 1},
+	})
+	if want := []string{"newer", "older"}; !reflect.DeepEqual(names(chosen), want) {
+		t.Errorf("got %v, want %v", names(chosen), want)
+	}
+}

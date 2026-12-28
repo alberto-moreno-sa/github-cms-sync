@@ -14,10 +14,10 @@ type Config struct {
 	CMAToken string
 	EntryID  string
 
-	GeminiAPIKey string
+	OpenAIAPIKey string
+	OpenAIModel  string
 
 	MaxFeatured int
-	MaxProjects int
 	ForceUpdate bool
 }
 
@@ -25,15 +25,19 @@ type Config struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		GitHubUsername: os.Getenv("GITHUB_USERNAME"),
-		GitHubToken:   os.Getenv("GITHUB_TOKEN"),
-		SpaceID:       os.Getenv("CONTENTFUL_SPACE_ID"),
-		CMAToken:      os.Getenv("CONTENTFUL_CMA_TOKEN"),
-		EntryID:       os.Getenv("CONTENTFUL_ENTRY_ID"),
-		GeminiAPIKey:  os.Getenv("GEMINI_API_KEY"),
+		GitHubToken:    os.Getenv("GITHUB_TOKEN"),
+		SpaceID:        os.Getenv("CONTENTFUL_SPACE_ID"),
+		CMAToken:       os.Getenv("CONTENTFUL_CMA_TOKEN"),
+		EntryID:        os.Getenv("CONTENTFUL_ENTRY_ID"),
+		OpenAIAPIKey:   os.Getenv("OPENAI_API_KEY"),
+		OpenAIModel:    os.Getenv("OPENAI_MODEL"),
 	}
 
 	if cfg.GitHubUsername == "" {
 		cfg.GitHubUsername = "alberto-moreno-sa"
+	}
+	if cfg.OpenAIModel == "" {
+		cfg.OpenAIModel = "gpt-6.2-sol"
 	}
 
 	if cfg.SpaceID == "" {
@@ -47,7 +51,6 @@ func Load() (*Config, error) {
 	}
 
 	cfg.MaxFeatured = envInt("MAX_FEATURED", 5)
-	cfg.MaxProjects = envInt("MAX_PROJECTS", 15)
 	cfg.ForceUpdate = os.Getenv("FORCE_UPDATE") == "true"
 
 	return cfg, nil

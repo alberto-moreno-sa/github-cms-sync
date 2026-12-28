@@ -3,31 +3,33 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"strings"
 	"time"
 
-	servicekit "github.com/alberto-moreno-sa/go-service-kit/contentful"
-	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/contentful"
+	"github.com/alberto-moreno-sa/github-cms-sync/internal/enricher"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/syncer"
+	servicekit "github.com/alberto-moreno-sa/go-service-kit/contentful"
+	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 	"github.com/spf13/cobra"
 )
 
-var forceFlag bool
+var forceFlag, syncDryRunFlag bool
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sync GitHub projects to Contentful",
+	Short: "Send the repositories chosen in Contentful to the site",
+	Long: "Publishes the Projects section of the site with the repositories that are selected and numbered in\n" +
+		"the \"repositories\" entry, in that order. Projects already on the site keep their texts; OpenAI\n" +
+		"writes those of the new ones. Whatever is not chosen leaves the site.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load()
 		if err != nil {
 			return fmt.Errorf("config: %w", err)
-		}
-
-		if cfg.GeminiAPIKey == "" {
-			return fmt.Errorf("config: GEMINI_API_KEY is required")
 		}
 
 		if forceFlag {
@@ -42,8 +44,17 @@ var syncCmd = &cobra.Command{
 		cmaClient := contentful.NewClient(cfg.SpaceID, cfg.CMAToken)
 
 		// Run sync
-		s := syncer.New(cfg, ghClient, cmaClient)
-		stats, err := s.Run(ctx)
+		s := syncer.New(cfg, ghClient, cmaClient, enricher.New(cfg.OpenAIAPIKey, cfg.OpenAIModel))
+		plan, err := s.Plan(ctx)
+		if err != nil {
+			return fmt.Errorf("sync: %w", err)
+		}
+		printPlan(cmd.OutOrStdout(), plan)
+		if syncDryRunFlag {
+			return nil
+		}
+
+		stats, err := s.Publish(ctx, plan)
 		if err != nil {
 			return fmt.Errorf("sync: %w", err)
 		}
@@ -58,8 +69,37 @@ var syncCmd = &cobra.Command{
 }
 
 func init() {
-	syncCmd.Flags().BoolVar(&forceFlag, "force", false, "Force update all projects")
+	syncCmd.Flags().BoolVar(&forceFlag, "force", false, "Write every text again with OpenAI")
+	syncCmd.Flags().BoolVar(&syncDryRunFlag, "dry-run", false, "Print what the site would show without saving it")
 	rootCmd.AddCommand(syncCmd)
+}
+
+func printPlan(w io.Writer, plan *syncer.Plan) {
+	var out strings.Builder
+	fmt.Fprintln(&out, "The site would show:")
+	for i, p := range plan.Projects {
+		place := "featured"
+		if !p.Featured {
+			place = "more projects"
+		}
+		fmt.Fprintf(&out, "%3d. %s (%s): %s\n", i+1, p.Slug, place, p.ShortDescription)
+	}
+	for _, line := range []struct {
+		label string
+		names []string
+	}{
+		{"New on the site", plan.Added},
+		{"Written by OpenAI", plan.Written},
+		{"Leaving the site", plan.Removed},
+		{"Half marked, ignored", plan.Ignored},
+	} {
+		if len(line.names) > 0 {
+			fmt.Fprintf(&out, "%s: %s\n", line.label, strings.Join(line.names, ", "))
+		}
+	}
+	if _, err := io.WriteString(w, out.String()); err != nil {
+		log.Printf("WARNING: could not print the plan: %v", err)
+	}
 }
 
 func recordBuildLog(ctx context.Context, cmaClient *contentful.Client, cfg *config.Config, stats *syncer.SyncStats) {

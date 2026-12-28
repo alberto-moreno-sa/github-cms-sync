@@ -12,7 +12,7 @@ var verbose bool
 var rootCmd = &cobra.Command{
 	Use:   "github-sync",
 	Short: "Sync GitHub projects to CMS",
-	Long:  "CLI tool that syncs GitHub repositories to the Projects section in Contentful CMS.",
+	Long:  "CLI tool that sends the GitHub repositories chosen in Contentful to the Projects section of the site.",
 }
 
 func init() {

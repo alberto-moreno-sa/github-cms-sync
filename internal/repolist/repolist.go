@@ -119,3 +119,20 @@ func truncate(text string) string {
 	}
 	return cut + "…"
 }
+
+// Chosen returns the repositories for the site in their order: the selected
+// ones numbered from 1. Two with the same number go by latest push, the order
+// of the list. ignored names the half marked ones, selected without a number
+// or numbered without being selected, which are left out.
+func Chosen(list []contentful.Repository) (chosen []contentful.Repository, ignored []string) {
+	for _, r := range list {
+		switch {
+		case r.Selected && r.Order > 0:
+			chosen = append(chosen, r)
+		case r.Selected || r.Order != 0:
+			ignored = append(ignored, r.Name)
+		}
+	}
+	sort.SliceStable(chosen, func(i, j int) bool { return chosen[i].Order < chosen[j].Order })
+	return chosen, ignored
+}

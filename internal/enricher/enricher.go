@@ -1,164 +1,219 @@
+// Package enricher writes the texts of a project for the site with OpenAI.
 package enricher
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
-	"strings"
+	"io"
+	"net/http"
 	"time"
 
-	"github.com/alberto-moreno-sa/go-service-kit/gemini"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/contentful"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/mapper"
 )
 
-const maxReadmeChars = 1500
+const (
+	responsesURL   = "https://api.openai.com/v1/responses"
+	requestTimeout = 2 * time.Minute
+	maxReadmeChars = 6000
+)
 
 const systemPrompt = `You are a technical content writer for a software engineer's portfolio website.
-You will receive a JSON array of GitHub repositories with their metadata.
-For EACH repository, generate a JSON object with:
+You will receive one GitHub repository as JSON: its name, languages and README. Write in English, and
+state only what the repository shows; do not invent features, numbers or impact.
 
-1. "name": a human-readable project name derived from the repo name (e.g. "financial-dashboard" → "Financial Dashboard", "go-service-kit" → "Go Service Kit", "alberthiggs.com" → "alberthiggs.com")
-2. "shortDescription": 1 brief phrase, max 200 chars. A concise summary of what the project is.
-3. "longDescription": 2-3 sentences. What it does, key technical decisions, and impact.
-4. "technologies": array of specific technologies (frameworks, libraries, databases).
-   Use the languages list AND the README to identify: React, FastAPI, PostgreSQL, Docker, etc.
-   Do NOT list generic terms like "JavaScript" if a framework like "React" is more specific.
-5. "highlights": array of 3-5 bullet points. Focus on technical achievements, not features.
-   Each highlight should be concise (under 60 chars).
-6. "category": one of ["Web", "Backend", "Full-Stack", "Libraries", "DevOps", "Game Dev", "Mobile"]
-7. "gradient": a Tailwind CSS gradient string (from-{color}-500 to-{color}-600).
-   Choose colors that match the project's domain:
-   - Finance/money → emerald/teal
-   - Infrastructure/DevOps → cyan/blue
-   - Frontend/UI → purple/indigo
-   - Data/Analytics → amber/orange
-   - Games → red/rose
-   - Libraries/Tools → slate/gray
+- name: a human-readable project name derived from the repo name (e.g. "financial-dashboard" → "Financial Dashboard", "alberthiggs.com" → "alberthiggs.com").
+- shortDescription: 1 brief phrase, max 200 characters. What the project is.
+- longDescription: 2-3 sentences. What it does and its key technical decisions.
+- technologies: specific technologies (frameworks, libraries, databases) found in the languages or the README. Do not list a generic term like "JavaScript" if a framework like "React" is more specific.
+- highlights: 3-5 technical achievements, not features, each under 60 characters.
+- category: the one that fits best.
+- gradient: a Tailwind CSS gradient (from-{color}-500 to-{color}-600) matching the domain: finance emerald/teal, infrastructure cyan/blue, frontend purple/indigo, data amber/orange, games red/rose, libraries slate/gray.`
 
-Return ONLY a valid JSON array with one object per repository. No markdown, no explanation.`
+var categories = []string{"Web", "Backend", "Full-Stack", "Libraries", "DevOps", "Geospatial", "Game Dev", "Mobile"}
 
-type enrichedData struct {
+// ErrNoKey is returned when a text has to be written and there is no API key.
+var ErrNoKey = errors.New("OPENAI_API_KEY is required to write the texts of a project")
+
+type texts struct {
 	Name             string   `json:"name"`
 	ShortDescription string   `json:"shortDescription"`
 	LongDescription  string   `json:"longDescription"`
-	Technologies    []string `json:"technologies"`
-	Highlights      []string `json:"highlights"`
-	Category        string   `json:"category"`
-	Gradient        string   `json:"gradient"`
+	Technologies     []string `json:"technologies"`
+	Highlights       []string `json:"highlights"`
+	Category         string   `json:"category"`
+	Gradient         string   `json:"gradient"`
 }
 
-const (
-	maxRetries = 3
-	retryDelay = 20 * time.Second
-)
+// Writer writes project texts with OpenAI's Responses API.
+type Writer struct {
+	APIKey     string
+	Model      string
+	HTTPClient *http.Client
+}
 
-// Enrich sends all projects to Gemini in a single request and returns enriched projects.
-func Enrich(ctx context.Context, apiKey string, projects []mapper.RawProject) ([]contentful.Project, error) {
-	log.Printf("  Sending %d projects to Gemini in a single batch...", len(projects))
+// New creates a Writer. The key is only checked when there is a text to write.
+func New(apiKey, model string) *Writer {
+	return &Writer{APIKey: apiKey, Model: model, HTTPClient: &http.Client{Timeout: requestTimeout}}
+}
 
-	userPrompt := buildBatchPrompt(projects)
+// Write returns the project for the site, with its texts written from the
+// repository's languages and README.
+func (w *Writer) Write(ctx context.Context, raw mapper.RawProject) (contentful.Project, error) {
+	if w.APIKey == "" {
+		return contentful.Project{}, ErrNoKey
+	}
 
-	var response string
-	var lastErr error
+	repo, err := json.Marshal(map[string]interface{}{
+		"name":      raw.Name,
+		"languages": raw.Languages,
+		"readme":    firstRunes(raw.ReadmeRaw, maxReadmeChars),
+	})
+	if err != nil {
+		return contentful.Project{}, fmt.Errorf("marshal repository: %w", err)
+	}
+	answer, err := w.ask(ctx, string(repo))
+	if err != nil {
+		return contentful.Project{}, fmt.Errorf("openai: %w", err)
+	}
 
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			backoff := retryDelay * time.Duration(attempt)
-			log.Printf("  Retry %d/%d (waiting %s)...", attempt, maxRetries, backoff)
-			select {
-			case <-time.After(backoff):
-			case <-ctx.Done():
-				return nil, ctx.Err()
+	var t texts
+	if err := json.Unmarshal([]byte(answer), &t); err != nil {
+		return contentful.Project{}, fmt.Errorf("openai: the answer is not the JSON asked for: %w", err)
+	}
+	if t.Name == "" || t.LongDescription == "" {
+		return contentful.Project{}, fmt.Errorf("openai: empty name or description for %s", raw.Name)
+	}
+
+	return contentful.Project{
+		Name:             t.Name,
+		Slug:             raw.Slug,
+		ShortDescription: t.ShortDescription,
+		LongDescription:  t.LongDescription,
+		GithubURL:        raw.GitHubURL,
+		LiveURL:          raw.LiveURL,
+		Technologies:     orEmpty(t.Technologies),
+		Highlights:       orEmpty(t.Highlights),
+		Gradient:         t.Gradient,
+		Category:         t.Category,
+	}, nil
+}
+
+type response struct {
+	Status            string `json:"status"`
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
+	Output []struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type    string `json:"type"`
+			Text    string `json:"text"`
+			Refusal string `json:"refusal"`
+		} `json:"content"`
+	} `json:"output"`
+}
+
+func (w *Writer) ask(ctx context.Context, repo string) (string, error) {
+	payload, err := json.Marshal(map[string]interface{}{
+		"model": w.Model,
+		"input": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": repo},
+		},
+		"text": map[string]interface{}{"format": map[string]interface{}{
+			"type":   "json_schema",
+			"name":   "project_texts",
+			"strict": true,
+			"schema": schema(),
+		}},
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshal request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, responsesURL, bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+w.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := w.HTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read response (%d): %w", resp.StatusCode, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("request failed (%d): %s", resp.StatusCode, string(body))
+	}
+	return outputText(body)
+}
+
+func outputText(body []byte) (string, error) {
+	var r response
+	if err := json.Unmarshal(body, &r); err != nil {
+		return "", fmt.Errorf("decode response: %w", err)
+	}
+	if r.Status != "completed" {
+		reason := "unknown reason"
+		if r.IncompleteDetails != nil {
+			reason = r.IncompleteDetails.Reason
+		}
+		return "", fmt.Errorf("the answer is %s: %s", r.Status, reason)
+	}
+	for _, item := range r.Output {
+		for _, part := range item.Content {
+			switch part.Type {
+			case "refusal":
+				return "", fmt.Errorf("refused: %s", part.Refusal)
+			case "output_text":
+				return part.Text, nil
 			}
 		}
-
-		var err error
-		response, err = gemini.GenerateContent(ctx, apiKey, systemPrompt, userPrompt)
-		if err == nil {
-			break
-		}
-
-		lastErr = err
-		if !strings.Contains(err.Error(), "429") && !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
-			return nil, fmt.Errorf("gemini: %w", err)
-		}
-		log.Printf("  Rate limited, will retry...")
 	}
-
-	if response == "" && lastErr != nil {
-		return nil, fmt.Errorf("gemini after %d retries: %w", maxRetries, lastErr)
-	}
-
-	response = stripMarkdownFences(response)
-
-	var dataList []enrichedData
-	if err := json.Unmarshal([]byte(response), &dataList); err != nil {
-		return nil, fmt.Errorf("parse gemini response: %w", err)
-	}
-
-	// Match by position: Gemini returns items in the same order as the input
-	var result []contentful.Project
-	for i, raw := range projects {
-		if i >= len(dataList) {
-			log.Printf("WARNING: Gemini did not return data for %s, skipping", raw.Name)
-			continue
-		}
-		data := dataList[i]
-		result = append(result, contentful.Project{
-			Name:             data.Name,
-			Slug:             raw.Slug,
-			ShortDescription: data.ShortDescription,
-			LongDescription:  data.LongDescription,
-			GithubURL:       raw.GitHubURL,
-			Technologies:    data.Technologies,
-			Highlights:      data.Highlights,
-			Featured:        false,
-			Gradient:        data.Gradient,
-			Category:        data.Category,
-			PushedAt:        raw.PushedAt,
-		})
-	}
-
-	log.Printf("  Gemini returned data for %d/%d projects", len(result), len(projects))
-	return result, nil
+	return "", errors.New("the answer has no text")
 }
 
-func buildBatchPrompt(projects []mapper.RawProject) string {
-	type repoEntry struct {
-		Name      string `json:"name"`
-		Languages string `json:"languages"`
-		Readme    string `json:"readme"`
+// schema is the JSON schema of texts. Strict mode wants every property
+// required and no others allowed.
+func schema() map[string]interface{} {
+	str := map[string]interface{}{"type": "string"}
+	list := map[string]interface{}{"type": "array", "items": str}
+	return map[string]interface{}{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"name", "shortDescription", "longDescription", "technologies", "highlights", "category", "gradient"},
+		"properties": map[string]interface{}{
+			"name":             str,
+			"shortDescription": str,
+			"longDescription":  str,
+			"technologies":     list,
+			"highlights":       list,
+			"category":         map[string]interface{}{"type": "string", "enum": categories},
+			"gradient":         str,
+		},
 	}
-
-	entries := make([]repoEntry, len(projects))
-	for i, p := range projects {
-		readme := p.ReadmeRaw
-		if len(readme) > maxReadmeChars {
-			readme = readme[:maxReadmeChars]
-		}
-		entries[i] = repoEntry{
-			Name:      p.Name,
-			Languages: strings.Join(p.Languages, ", "),
-			Readme:    readme,
-		}
-	}
-
-	jsonBytes, err := json.Marshal(entries)
-	if err != nil {
-		return "[]"
-	}
-	return string(jsonBytes)
 }
 
-func stripMarkdownFences(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "```json") {
-		s = strings.TrimPrefix(s, "```json")
-	} else if strings.HasPrefix(s, "```") {
-		s = strings.TrimPrefix(s, "```")
+func orEmpty(list []string) []string {
+	if list == nil {
+		return []string{}
 	}
-	s = strings.TrimSuffix(s, "```")
-	return strings.TrimSpace(s)
+	return list
+}
+
+func firstRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }

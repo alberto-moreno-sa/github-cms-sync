@@ -3,8 +3,13 @@ name: Sync GitHub Projects to Contentful
 on:
   workflow_dispatch:
     inputs:
+      command:
+        description: 'repositories: refresh the list to choose from. sync: send the chosen ones to the site'
+        type: choice
+        options: [repositories, sync]
+        default: repositories
       force_update:
-        description: 'Force update all projects (ignore cache)'
+        description: 'sync only: write every text again with OpenAI'
         type: boolean
         default: false
 
@@ -29,11 +34,11 @@ jobs:
           CONTENTFUL_SPACE_ID: ${{ secrets.CONTENTFUL_SPACE_ID }}
           CONTENTFUL_CMA_TOKEN: ${{ secrets.CONTENTFUL_CMA_TOKEN }}
           CONTENTFUL_ENTRY_ID: ${{ secrets.CONTENTFUL_ENTRY_ID }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MAX_FEATURED: '5'
-          MAX_PROJECTS: '15'
           FORCE_UPDATE: ${{ inputs.force_update || 'false' }}
-        run: ./sync sync
+          COMMAND: ${{ inputs.command }}
+        run: ./sync "$COMMAND"
 
       - name: Summary
         if: always()

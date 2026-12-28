@@ -1,36 +1,40 @@
 # github-cms-sync
 
-Go service that syncs GitHub repositories to the Projects section of a CMS (currently Contentful). Uses Gemini AI to generate human-readable descriptions, highlights, and metadata for each project.
+Go service that puts the GitHub repositories you choose in the Projects section of a CMS (currently Contentful). You pick them and their order in Contentful; OpenAI writes the texts of the new ones.
 
 ## How it works
 
-1. **Fetch** public repos from GitHub (excludes forks, archived, and profile README repos)
-2. **Collect** languages and READMEs concurrently for each repo
-3. **Enrich** all projects in a single Gemini AI batch request — generates name, description, technologies, highlights, category, and gradient
-4. **Rank** projects by recent activity, marking the top N as featured
-5. **Sync** the enriched data to Contentful via the CMA (fetch-mutate-put pattern)
-6. **Log** the build result as an audit entry in Contentful
+1. **List** — `repositories` writes every public repository to Contentful, to choose from
+2. **Choose** — in Contentful, set `selected` and `order` on the ones you want
+3. **Send** — `sync` publishes those, in that order, as the Projects section of the site
 
-## Choosing the repositories
+### 1. List
 
-`repositories` writes the list to choose from: one entry of the `repositories` content type, whose
-JSON field `repositories` holds every public repository that is neither a fork nor archived, latest
-push first.
+One entry of the `repositories` content type, whose JSON field `repositories` holds every public
+repository that is neither a fork nor archived, latest push first:
 
 ```json
 { "name": "cdmx-lidar", "selected": false, "order": 0, "description": "…", "updatedAt": "2026-12-28" }
 ```
 
-Set `selected` to `true` in Contentful for the ones you want, and `order` to their place on the site:
-`1` goes first, and those left at `0` go after the numbered ones, latest push first. The list itself
-is always by push date, whatever the `order`.
-
 Running it again adds new repositories as `false` and keeps every `selected`, `order` and
-`description` as you left them. It never publishes the entry nor touches the Projects section of the
-site.
+`description` as you left them. It never publishes the entry nor touches the Projects section.
 
-`sync` does not read this list yet, neither `selected` nor `order`: it still publishes the most recent
-repositories.
+### 2. Choose
+
+Only the repositories with `selected: true` **and** an `order` from `1` go to the site: `1` first, then
+`2`, and so on. Whatever has `order: 0` stays out. A half marked one, selected without a number or
+numbered without being selected, is left out and reported.
+
+### 3. Send
+
+- A project already on the site keeps its texts and links; OpenAI writes those of the new ones from
+  their languages and README. `--force` writes every text again.
+- `description` in the list is the short description on the site.
+- The first `MAX_FEATURED` are featured, shown in full; the rest go under "More Projects".
+- **Whatever is not chosen leaves the site.** With nothing chosen, `sync` stops and changes nothing.
+- `--dry-run` prints what the site would show, without saving it.
+- Each run is logged in Contentful as an audit entry.
 
 ## Requirements
 
@@ -48,10 +52,10 @@ Copy `.env.example` to `.env` and fill in the values:
 | `CONTENTFUL_SPACE_ID` | Yes | — | Contentful space ID |
 | `CONTENTFUL_CMA_TOKEN` | Yes | — | Contentful Management API token |
 | `CONTENTFUL_ENTRY_ID` | Yes | — | Entry ID or sectionId for the projects section |
-| `GEMINI_API_KEY` | For `sync` | — | Google Gemini API key |
+| `OPENAI_API_KEY` | For new projects | — | OpenAI API key, only used when there is a text to write |
+| `OPENAI_MODEL` | No | `gpt-6.2-sol` | OpenAI model |
 | `MAX_FEATURED` | No | `5` | Number of projects marked as featured |
-| `MAX_PROJECTS` | No | `15` | Maximum number of projects to sync |
-| `FORCE_UPDATE` | No | `false` | Force update all projects |
+| `FORCE_UPDATE` | No | `false` | Write every text again, like `--force` |
 
 ## Usage
 
@@ -59,32 +63,30 @@ Copy `.env.example` to `.env` and fill in the values:
 # Build
 make build
 
-# Run sync
-make run
-
-# Or directly
-go run . sync
-
 # Refresh the list of repositories to choose from (--dry-run prints it instead)
 go run . repositories
 
-# Force update all projects
+# See what the site would show, then send it
+go run . sync --dry-run
+go run . sync
+
+# Write every text again with OpenAI
 go run . sync --force
 ```
 
 ## CI/CD
 
 - **CI** — Runs on push/PR to `main`: build, lint, test
-- **Sync** — Weekly cron (Mondays 6:00 UTC) + manual dispatch with optional force update
+- **Sync** — Run by hand from the Actions tab, choosing `repositories` or `sync`; it waits for approval
 
 ### GitHub Actions Secrets
 
-Set these in the repository settings:
+Set these in the `production` environment of the repository:
 
 - `CONTENTFUL_SPACE_ID`
 - `CONTENTFUL_CMA_TOKEN`
 - `CONTENTFUL_ENTRY_ID`
-- `GEMINI_API_KEY`
+- `OPENAI_API_KEY`
 
 `GITHUB_TOKEN` is provided automatically by GitHub Actions.
 
@@ -94,19 +96,18 @@ Set these in the repository settings:
 ├── cmd/
 │   ├── root.go          # Cobra root command
 │   ├── repositories.go  # Refresh the selection list
-│   └── sync.go          # Sync command + build log
+│   └── sync.go          # Send the chosen ones to the site + build log
 ├── internal/
 │   ├── config/          # Environment configuration
 │   ├── contentful/      # CMS client (Contentful)
-│   ├── enricher/        # Gemini AI enrichment
-│   ├── heuristic/       # Featured project ranking
+│   ├── enricher/        # Project texts written by OpenAI
 │   ├── mapper/          # GitHub repo → internal model
 │   ├── repolist/        # The list of repositories to choose from
 │   └── syncer/          # Pipeline orchestrator
 ├── main.go
 └── .github/workflows/
     ├── ci.yml           # Build + lint + test
-    └── sync.yml         # Scheduled sync
+    └── sync.yml         # Manual run, with approval
 ```
 
 ## License
