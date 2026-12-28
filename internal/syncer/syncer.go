@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/contentful"
@@ -49,9 +50,9 @@ func New(cfg *config.Config, gh *githubapi.Client, cma *contentful.Client, write
 
 // Plan works out the projects of the site: the numbered repositories in their
 // order, the first MaxFeatured of them featured. A project already on the site
-// keeps its texts and links; OpenAI writes the missing ones, or all of them
-// with ForceUpdate.
-func (s *Syncer) Plan(ctx context.Context) (*Plan, error) {
+// keeps its texts and links; OpenAI writes the missing ones and those named in
+// rewrite, or all of them with ForceUpdate.
+func (s *Syncer) Plan(ctx context.Context, rewrite ...string) (*Plan, error) {
 	list, err := s.cma.GetRepositories(ctx)
 	if err != nil {
 		return nil, err
@@ -70,30 +71,29 @@ func (s *Syncer) Plan(ctx context.Context) (*Plan, error) {
 		current[p.Slug] = p
 	}
 
-	written, err := s.write(ctx, chosen, current)
+	projects := make([]contentful.Project, len(chosen))
+	pending := rewrite
+	for i, repo := range chosen {
+		project, onSite := current[repo.Name]
+		if !onSite || s.cfg.ForceUpdate {
+			pending = append(pending, repo.Name)
+		}
+		project.Slug = repo.Name
+		project.Featured = i < s.cfg.MaxFeatured
+		projects[i] = project
+	}
+
+	plan, err := s.plan(ctx, site, projects, pending)
 	if err != nil {
 		return nil, err
 	}
-
-	projects := make([]contentful.Project, 0, len(chosen))
-	var rewritten []string
-	for i, repo := range chosen {
-		project := current[repo.Name]
-		if text, ok := written[repo.Name]; ok {
-			project = merge(project, text)
-			rewritten = append(rewritten, repo.Name)
-		}
-		project.Featured = i < s.cfg.MaxFeatured
-		projects = append(projects, project)
-	}
-
-	plan := compare(site, projects)
-	plan.Written, plan.Ignored = rewritten, ignored
+	plan.Ignored = ignored
 	return plan, nil
 }
 
-// PlanFrom is the plan of projects already reviewed, taken as they are.
-func (s *Syncer) PlanFrom(ctx context.Context, projects []contentful.Project) (*Plan, error) {
+// PlanFrom is the plan of projects already reviewed, taken as they are but for
+// those named in rewrite, whose texts OpenAI writes again.
+func (s *Syncer) PlanFrom(ctx context.Context, projects []contentful.Project, rewrite ...string) (*Plan, error) {
 	if len(projects) == 0 {
 		return nil, errors.New("there are no projects to publish, leaving the site as it is")
 	}
@@ -101,7 +101,31 @@ func (s *Syncer) PlanFrom(ctx context.Context, projects []contentful.Project) (*
 	if err != nil {
 		return nil, fmt.Errorf("get projects: %w", err)
 	}
-	return compare(site, projects), nil
+	return s.plan(ctx, site, projects, rewrite)
+}
+
+func (s *Syncer) plan(ctx context.Context, site *contentful.ProjectsResult, projects []contentful.Project, pending []string) (*Plan, error) {
+	for _, name := range pending {
+		if !slices.ContainsFunc(projects, func(p contentful.Project) bool { return p.Slug == name }) {
+			return nil, fmt.Errorf("%s is not one of the projects to publish", name)
+		}
+	}
+	written, err := s.write(ctx, pending)
+	if err != nil {
+		return nil, err
+	}
+
+	final := slices.Clone(projects)
+	var names []string
+	for i, p := range final {
+		if text, ok := written[p.Slug]; ok {
+			final[i] = merge(p, text)
+			names = append(names, p.Slug)
+		}
+	}
+	plan := compare(site, final)
+	plan.Written = names
+	return plan, nil
 }
 
 func compare(site *contentful.ProjectsResult, projects []contentful.Project) *Plan {
@@ -138,15 +162,9 @@ func (s *Syncer) Publish(ctx context.Context, plan *Plan) (*SyncStats, error) {
 	return &SyncStats{NewAdded: len(plan.Added), Total: len(plan.Projects), Status: "success"}, nil
 }
 
-// write returns the projects whose texts are missing on the site, by name.
+// write returns the named repositories as projects with new texts, by name.
 // GitHub is only asked when there is something to write.
-func (s *Syncer) write(ctx context.Context, chosen []contentful.Repository, current map[string]contentful.Project) (map[string]contentful.Project, error) {
-	var pending []string
-	for _, r := range chosen {
-		if _, onSite := current[r.Name]; !onSite || s.cfg.ForceUpdate {
-			pending = append(pending, r.Name)
-		}
-	}
+func (s *Syncer) write(ctx context.Context, pending []string) (map[string]contentful.Project, error) {
 	if len(pending) == 0 {
 		return nil, nil
 	}
@@ -162,6 +180,9 @@ func (s *Syncer) write(ctx context.Context, chosen []contentful.Repository, curr
 
 	written := make(map[string]contentful.Project, len(pending))
 	for _, name := range pending {
+		if _, done := written[name]; done {
+			continue
+		}
 		repo, ok := public[name]
 		if !ok {
 			return nil, fmt.Errorf("%s is chosen in Contentful but is not a public repository of %s", name, s.cfg.GitHubUsername)
@@ -188,12 +209,13 @@ func (s *Syncer) details(ctx context.Context, repo githubapi.Repo) mapper.RawPro
 	return mapper.ToRawProject(repo, languages, readme)
 }
 
-// merge takes the written texts and keeps the links the site already had,
-// which are set by hand.
-func merge(onSite, text contentful.Project) contentful.Project {
-	if onSite.LiveURL != "" {
-		text.LiveURL = onSite.LiveURL
+// merge takes the written texts and keeps the place and the links the project
+// already had, which are set by hand.
+func merge(before, text contentful.Project) contentful.Project {
+	if before.LiveURL != "" {
+		text.LiveURL = before.LiveURL
 	}
-	text.ImageURL = onSite.ImageURL
+	text.ImageURL = before.ImageURL
+	text.Featured = before.Featured
 	return text
 }

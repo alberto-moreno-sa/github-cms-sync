@@ -22,6 +22,7 @@ var (
 	syncDryRunFlag bool
 	saveFlag       string
 	fromFlag       string
+	rewriteFlag    []string
 )
 
 var syncCmd = &cobra.Command{
@@ -49,7 +50,7 @@ var syncCmd = &cobra.Command{
 
 		// Run sync
 		s := syncer.New(cfg, ghClient, cmaClient, enricher.New(cfg.OpenAIAPIKey, cfg.OpenAIModel))
-		plan, err := makePlan(ctx, s, fromFlag)
+		plan, err := makePlan(ctx, s, fromFlag, rewriteFlag)
 		if err != nil {
 			return fmt.Errorf("sync: %w", err)
 		}
@@ -84,6 +85,7 @@ func init() {
 	syncCmd.Flags().BoolVar(&syncDryRunFlag, "dry-run", false, "Print what the site would show without publishing it")
 	syncCmd.Flags().StringVar(&saveFlag, "save", "", "Keep what the site would show in this file, to publish it later with --from")
 	syncCmd.Flags().StringVar(&fromFlag, "from", "", "Publish the projects kept in this file as they are, without writing texts again")
+	syncCmd.Flags().StringSliceVar(&rewriteFlag, "rewrite", nil, "Write again the texts of these repositories only")
 	syncCmd.MarkFlagsMutuallyExclusive("from", "force")
 	rootCmd.AddCommand(syncCmd)
 }

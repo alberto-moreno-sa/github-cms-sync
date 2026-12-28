@@ -11,10 +11,11 @@ import (
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/syncer"
 )
 
-// makePlan works the plan out, or takes the one kept in the file from.
-func makePlan(ctx context.Context, s *syncer.Syncer, from string) (*syncer.Plan, error) {
+// makePlan works the plan out, or takes the one kept in the file from. The
+// texts of the projects named in rewrite are written again.
+func makePlan(ctx context.Context, s *syncer.Syncer, from string, rewrite []string) (*syncer.Plan, error) {
 	if from == "" {
-		return s.Plan(ctx)
+		return s.Plan(ctx, rewrite...)
 	}
 	data, err := os.ReadFile(from)
 	if err != nil {
@@ -24,7 +25,7 @@ func makePlan(ctx context.Context, s *syncer.Syncer, from string) (*syncer.Plan,
 	if err := json.Unmarshal(data, &projects); err != nil {
 		return nil, fmt.Errorf("read %s: %w", from, err)
 	}
-	return s.PlanFrom(ctx, projects)
+	return s.PlanFrom(ctx, projects, rewrite...)
 }
 
 func savePlan(path string, plan *syncer.Plan) error {

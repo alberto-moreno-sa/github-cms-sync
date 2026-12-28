@@ -177,6 +177,46 @@ func TestPlanFromPublishesWhatWasReviewed(t *testing.T) {
 	}
 }
 
+func TestPlanFromRewritesOnlyTheNamedOnes(t *testing.T) {
+	s, fake := syncerWith(`[]`, config.Config{OpenAIAPIKey: "key"})
+	reviewed := []contentful.Project{
+		{Slug: "a", LongDescription: "as reviewed", Featured: true},
+		{Slug: "b", LongDescription: "outdated", LiveURL: "https://kept.example", Featured: true},
+	}
+
+	plan, err := s.PlanFrom(context.Background(), reviewed, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := plan.Projects[0], plan.Projects[1]
+	if !reflect.DeepEqual(a, reviewed[0]) {
+		t.Errorf("a was not named and changed: %+v", a)
+	}
+	if b.LongDescription != "ai long" || b.Slug != "b" || b.LiveURL != "https://kept.example" || !b.Featured {
+		t.Errorf("b: %+v", b)
+	}
+	if !reflect.DeepEqual(plan.Written, []string{"b"}) || fake.called("POST api.openai.com") != 1 {
+		t.Errorf("written %v, calls %v", plan.Written, fake.calls)
+	}
+	if reviewed[1].LongDescription != "outdated" {
+		t.Error("the reviewed projects were changed in place")
+	}
+	if _, err := s.PlanFrom(context.Background(), reviewed, "typo"); err == nil || !strings.Contains(err.Error(), "typo") {
+		t.Errorf("a name that is not there must be reported, got %v", err)
+	}
+}
+
+func TestPlanRewritesOnlyTheNamedOnes(t *testing.T) {
+	s, _ := syncerWith(`[{"name":"b","selected":true,"order":1}]`, config.Config{OpenAIAPIKey: "key"})
+	plan, err := s.Plan(context.Background(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Projects[0].LongDescription != "ai long" {
+		t.Errorf("got %+v", plan.Projects[0])
+	}
+}
+
 func TestPlanStopsBeforeEmptyingTheSite(t *testing.T) {
 	tests := []struct {
 		name, list, want string

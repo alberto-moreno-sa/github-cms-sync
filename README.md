@@ -35,6 +35,7 @@ numbered without being selected, is left out and reported.
 - **Whatever is not chosen leaves the site.** With nothing chosen, `sync` stops and changes nothing.
 - `--dry-run` prints every text the site would show, without publishing it. OpenAI words them
   differently each time, so `--save` keeps that result in a file and `--from` publishes exactly it.
+- `--rewrite name` writes only that project again; with `--from`, the others stay as reviewed.
 - Each run is logged in Contentful as an audit entry.
 
 ## Requirements
@@ -70,6 +71,9 @@ go run . repositories
 # Write every text with OpenAI and read the result, then publish that same result
 go run . sync --force --dry-run --save plan.json
 go run . sync --from plan.json
+
+# Not happy with one of them? Write only that one again
+go run . sync --from plan.json --rewrite cdmx-lidar --dry-run --save plan.json
 ```
 
 ## CI/CD
