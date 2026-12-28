@@ -79,14 +79,14 @@ go run . sync --from plan.json --rewrite cdmx-lidar --dry-run --save plan.json
 ## CI/CD
 
 - **CI** — Runs on push/PR to `main`: build, lint, test
-- **Sync** — Runs every Monday, and by hand from the Actions tab, in two jobs:
+- **Sync** — Runs only by hand, from the Actions tab, in two jobs:
   1. **Preview** refreshes the list in Contentful and writes in the summary of the run every text the
      site would show. If the site already shows that, the run ends there.
   2. **Publish** waits for approval and then publishes exactly what the preview shows. A newer run
      replaces one that is still waiting.
 
-By hand, `rewrite` takes the names of the repositories whose texts OpenAI writes again, and `force`
-writes all of them. GitHub pauses the schedule after 60 days without activity in the repository.
+When starting it, `rewrite` takes the names of the repositories whose texts OpenAI writes again, and
+`force` writes all of them.
 
 ### GitHub Actions Secrets
 
@@ -120,7 +120,7 @@ approving. Both only accept protected branches.
 ├── main.go
 └── .github/workflows/
     ├── ci.yml           # Build + lint + test
-    └── sync.yml         # Weekly or manual run: preview, approval, publish
+    └── sync.yml         # Manual run: preview, approval, publish
 ```
 
 ## License
