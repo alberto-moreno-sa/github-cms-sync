@@ -18,14 +18,19 @@ JSON field `repositories` holds every public repository that is neither a fork n
 push first.
 
 ```json
-{ "name": "cdmx-lidar", "selected": false, "description": "…", "updatedAt": "2026-12-28" }
+{ "name": "cdmx-lidar", "selected": false, "order": 0, "description": "…", "updatedAt": "2026-12-28" }
 ```
 
-Set `selected` to `true` in Contentful for the ones you want. Running it again adds new repositories
-as `false`, reorders by push date and keeps every `selected` and `description` as you left them. The
-entry stays a draft, and the Projects section of the site is never touched.
+Set `selected` to `true` in Contentful for the ones you want, and `order` to their place on the site:
+`1` goes first, and those left at `0` go after the numbered ones, latest push first. The list itself
+is always by push date, whatever the `order`.
 
-`sync` does not read this list yet: it still publishes the most recent repositories.
+Running it again adds new repositories as `false` and keeps every `selected`, `order` and
+`description` as you left them. It never publishes the entry nor touches the Projects section of the
+site.
+
+`sync` does not read this list yet, neither `selected` nor `order`: it still publishes the most recent
+repositories.
 
 ## Requirements
 

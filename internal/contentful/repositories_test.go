@@ -67,6 +67,7 @@ func TestGetRepositoriesRefusesToGuess(t *testing.T) {
 	tests := []struct{ name, body string }{
 		{"two entries", `{"total":2,"items":[{"sys":{"id":"e1"}},{"sys":{"id":"e2"}}]}`},
 		{"a flag typed as text", `{"total":1,"items":[{"sys":{"id":"e1"},"fields":{"repositories":{"en-US":[{"name":"a","selected":"true"}]}}}]}`},
+		{"an order typed as text", `{"total":1,"items":[{"sys":{"id":"e1"},"fields":{"repositories":{"en-US":[{"name":"a","order":"1"}]}}}]}`},
 		{"not a list", `{"total":1,"items":[{"sys":{"id":"e1"},"fields":{"repositories":{"en-US":{"a":true}}}}]}`},
 	}
 	for _, tt := range tests {
@@ -89,8 +90,8 @@ func TestSaveRepositoriesCreatesTheEntryOnce(t *testing.T) {
 	if fake.calls[0] != "POST /spaces/space/environments/master/entries" || fake.headers[0].Get("X-Contentful-Content-Type") != "repositories" {
 		t.Errorf("called %s with %v", fake.calls[0], fake.headers[0])
 	}
-	if !strings.Contains(fake.bodies[0], `"selected":false`) {
-		t.Errorf("the flag must be written out so it can be flipped: %s", fake.bodies[0])
+	if !strings.Contains(fake.bodies[0], `"selected":false,"order":0`) {
+		t.Errorf("the flag and the order must be written out so they can be edited: %s", fake.bodies[0])
 	}
 }
 

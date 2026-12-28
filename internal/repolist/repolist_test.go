@@ -55,7 +55,7 @@ func TestBuildKeepsWhatWasEditedByHand(t *testing.T) {
 		{Name: "b", PushedAt: day("2026-01-01"), Description: ptr("Also GitHub")},
 	}
 	current := []contentful.Repository{
-		{Name: "a", Selected: true, Description: "My own words", UpdatedAt: "2025-01-01"},
+		{Name: "a", Selected: true, Order: 3, Description: "My own words", UpdatedAt: "2025-01-01"},
 	}
 
 	got := Build(repos, current, map[string]string{"a": "From the site"}, noReadme)
@@ -66,8 +66,11 @@ func TestBuildKeepsWhatWasEditedByHand(t *testing.T) {
 	if got[0].UpdatedAt != "2026-01-02" {
 		t.Errorf("a should carry the new push date, got %s", got[0].UpdatedAt)
 	}
-	if got[1].Selected {
-		t.Errorf("b is new and must start unselected")
+	if got[0].Order != 3 {
+		t.Errorf("a lost its place on the site, got order %d", got[0].Order)
+	}
+	if got[1].Selected || got[1].Order != 0 {
+		t.Errorf("b is new and must start unselected and without a place: %+v", got[1])
 	}
 }
 

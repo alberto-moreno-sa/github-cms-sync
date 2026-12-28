@@ -26,12 +26,14 @@ type ProjectsResult struct {
 	RawFields map[string]interface{}
 }
 
-// Repository is one line of the selection list: a public repository and
-// whether it should be on the site. Selected has no omitempty on purpose, the
-// flag has to be there to be flipped by hand in Contentful.
+// Repository is one line of the selection list: a public repository, whether
+// it should be on the site and in which place. Order counts from 1; 0 means no
+// place was given. Neither has omitempty on purpose, they have to be there to
+// be edited by hand in Contentful.
 type Repository struct {
 	Name        string `json:"name"`
 	Selected    bool   `json:"selected"`
+	Order       int    `json:"order"`
 	Description string `json:"description"`
 	UpdatedAt   string `json:"updatedAt"`
 }

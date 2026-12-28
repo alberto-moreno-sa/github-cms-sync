@@ -103,7 +103,7 @@ func decodeRepositories(field interface{}) ([]Repository, error) {
 	}
 	var list []Repository
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, fmt.Errorf("the list is not readable, check that every \"selected\" is true or false without quotes: %w", err)
+		return nil, fmt.Errorf("the list is not readable, check that every \"selected\" is true or false and every \"order\" a whole number, all without quotes: %w", err)
 	}
 	return list, nil
 }

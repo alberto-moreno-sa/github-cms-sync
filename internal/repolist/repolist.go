@@ -15,8 +15,8 @@ import (
 const maxDescription = 200
 
 // Build lists repos by latest push. What was edited by hand in current, the
-// flag and the description, is kept; a repository seen for the first time
-// starts unselected and is explained by, in this order, the summary the site
+// flag, the order and the description, is kept; a repository seen for the first
+// time starts unselected and is explained by, in this order, the summary the site
 // already shows, GitHub's description or its README. readme is only called
 // when the first two say nothing.
 func Build(repos []github.Repo, current []contentful.Repository, siteSummaries map[string]string, readme func(name string) string) []contentful.Repository {
@@ -40,6 +40,7 @@ func Build(repos []github.Repo, current []contentful.Repository, siteSummaries m
 		list = append(list, contentful.Repository{
 			Name:        repo.Name,
 			Selected:    previous.Selected,
+			Order:       previous.Order,
 			Description: description,
 			UpdatedAt:   repo.PushedAt.Format(time.DateOnly),
 		})
