@@ -1,17 +1,20 @@
+// Package syncer turns the repositories chosen in Contentful into the Projects
+// section of the site.
 package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
-	"sync"
+	"slices"
 
-	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/contentful"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/enricher"
-	"github.com/alberto-moreno-sa/github-cms-sync/internal/heuristic"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/mapper"
+	"github.com/alberto-moreno-sa/github-cms-sync/internal/repolist"
+	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 )
 
 // SyncStats holds the results of a sync run.
@@ -21,127 +24,198 @@ type SyncStats struct {
 	Status   string
 }
 
-// Syncer orchestrates the GitHub → CMS sync pipeline.
+// Plan is what the site would show, worked out without saving anything.
+type Plan struct {
+	Projects []contentful.Project
+	Added    []string // not on the site today
+	Removed  []string // on the site today, not chosen
+	Written  []string // texts written by OpenAI in this run
+	Ignored  []string // half marked in the list, left out
+
+	read *contentful.ProjectsResult
+}
+
+// Syncer orchestrates the chosen repositories → site pipeline.
 type Syncer struct {
 	cfg    *config.Config
 	github *githubapi.Client
 	cma    *contentful.Client
+	writer *enricher.Writer
 }
 
 // New creates a new Syncer.
-func New(cfg *config.Config, gh *githubapi.Client, cma *contentful.Client) *Syncer {
-	return &Syncer{
-		cfg:    cfg,
-		github: gh,
-		cma:    cma,
-	}
+func New(cfg *config.Config, gh *githubapi.Client, cma *contentful.Client, writer *enricher.Writer) *Syncer {
+	return &Syncer{cfg: cfg, github: gh, cma: cma, writer: writer}
 }
 
-// Run executes the full sync pipeline.
-func (s *Syncer) Run(ctx context.Context) (*SyncStats, error) {
-	// 1. Fetch repos
-	log.Println("Fetching GitHub repositories...")
-	repos, err := s.github.ListRepos(ctx, s.cfg.GitHubUsername)
+// Plan works out the projects of the site: the numbered repositories in their
+// order, the first MaxFeatured of them featured. A project already on the site
+// keeps its texts and links; OpenAI writes the missing ones and those named in
+// rewrite, or all of them with ForceUpdate.
+func (s *Syncer) Plan(ctx context.Context, rewrite ...string) (*Plan, error) {
+	list, err := s.cma.GetRepositories(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list repos: %w", err)
+		return nil, err
 	}
-	log.Printf("Found %d public repos", len(repos))
-
-	// 2. Filter
-	filtered := mapper.FilterRepos(repos, s.cfg.GitHubUsername)
-	log.Printf("After filtering: %d repos", len(filtered))
-
-	if len(filtered) == 0 {
-		return &SyncStats{Status: "success"}, nil
+	chosen, ignored := repolist.Chosen(list.Repositories)
+	if len(chosen) == 0 {
+		return nil, errors.New("no repository is selected and numbered in Contentful, leaving the site as it is")
 	}
 
-	// 3. Fetch details concurrently
-	log.Println("Fetching repo details (languages, READMEs)...")
-	rawProjects, err := s.fetchDetails(ctx, filtered)
-	if err != nil {
-		return nil, fmt.Errorf("fetch details: %w", err)
-	}
-
-	// 4. Enrich with Gemini
-	log.Println("Enriching projects with Gemini AI...")
-	enriched, err := enricher.Enrich(ctx, s.cfg.GeminiAPIKey, rawProjects)
-	if err != nil {
-		return nil, fmt.Errorf("enrich: %w", err)
-	}
-	log.Printf("Enriched %d projects", len(enriched))
-
-	// 5. Apply featured heuristic
-	projects := heuristic.ApplyFeatured(enriched, s.cfg.MaxFeatured, s.cfg.MaxProjects)
-	log.Printf("Final selection: %d projects (%d featured)", len(projects), s.cfg.MaxFeatured)
-
-	// 6. Fetch current state from Contentful
-	log.Println("Fetching current projects from Contentful...")
-	result, err := s.cma.GetProjects(ctx, s.cfg.EntryID)
+	site, err := s.cma.GetProjects(ctx, s.cfg.EntryID)
 	if err != nil {
 		return nil, fmt.Errorf("get projects: %w", err)
 	}
+	current := make(map[string]contentful.Project, len(site.Projects))
+	for _, p := range site.Projects {
+		current[p.Slug] = p
+	}
 
-	// 7. Update Contentful
-	log.Println("Updating projects in Contentful...")
-	newVersion, err := s.cma.UpdateProjects(ctx, result, projects)
+	projects := make([]contentful.Project, len(chosen))
+	pending := rewrite
+	for i, repo := range chosen {
+		project, onSite := current[repo.Name]
+		if !onSite || s.cfg.ForceUpdate {
+			pending = append(pending, repo.Name)
+		}
+		project.Slug = repo.Name
+		project.Featured = i < s.cfg.MaxFeatured
+		projects[i] = project
+	}
+
+	plan, err := s.plan(ctx, site, projects, pending)
+	if err != nil {
+		return nil, err
+	}
+	plan.Ignored = ignored
+	return plan, nil
+}
+
+// PlanFrom is the plan of projects already reviewed, taken as they are but for
+// those named in rewrite, whose texts OpenAI writes again.
+func (s *Syncer) PlanFrom(ctx context.Context, projects []contentful.Project, rewrite ...string) (*Plan, error) {
+	if len(projects) == 0 {
+		return nil, errors.New("there are no projects to publish, leaving the site as it is")
+	}
+	site, err := s.cma.GetProjects(ctx, s.cfg.EntryID)
+	if err != nil {
+		return nil, fmt.Errorf("get projects: %w", err)
+	}
+	return s.plan(ctx, site, projects, rewrite)
+}
+
+func (s *Syncer) plan(ctx context.Context, site *contentful.ProjectsResult, projects []contentful.Project, pending []string) (*Plan, error) {
+	for _, name := range pending {
+		if !slices.ContainsFunc(projects, func(p contentful.Project) bool { return p.Slug == name }) {
+			return nil, fmt.Errorf("%s is not one of the projects to publish", name)
+		}
+	}
+	written, err := s.write(ctx, pending)
+	if err != nil {
+		return nil, err
+	}
+
+	final := slices.Clone(projects)
+	var names []string
+	for i, p := range final {
+		if text, ok := written[p.Slug]; ok {
+			final[i] = merge(p, text)
+			names = append(names, p.Slug)
+		}
+	}
+	plan := compare(site, final)
+	plan.Written = names
+	return plan, nil
+}
+
+func compare(site *contentful.ProjectsResult, projects []contentful.Project) *Plan {
+	plan := &Plan{Projects: projects, read: site}
+	before := make(map[string]bool, len(site.Projects))
+	for _, p := range site.Projects {
+		before[p.Slug] = true
+	}
+	after := make(map[string]bool, len(projects))
+	for _, p := range projects {
+		after[p.Slug] = true
+		if !before[p.Slug] {
+			plan.Added = append(plan.Added, p.Slug)
+		}
+	}
+	for _, p := range site.Projects {
+		if !after[p.Slug] {
+			plan.Removed = append(plan.Removed, p.Slug)
+		}
+	}
+	return plan
+}
+
+// Publish saves the plan as the site's Projects section and publishes it. It
+// is rejected if the section was edited after the plan was made.
+func (s *Syncer) Publish(ctx context.Context, plan *Plan) (*SyncStats, error) {
+	version, err := s.cma.UpdateProjects(ctx, plan.read, plan.Projects)
 	if err != nil {
 		return nil, fmt.Errorf("update projects: %w", err)
 	}
-
-	// 8. Publish (use the real entry ID from Contentful, not the config value)
-	if err := s.cma.PublishEntry(ctx, result.EntryID, newVersion); err != nil {
+	if err := s.cma.PublishEntry(ctx, plan.read.EntryID, version); err != nil {
 		return nil, fmt.Errorf("publish: %w", err)
 	}
-
-	log.Println("Successfully synced and published.")
-
-	return &SyncStats{
-		NewAdded: len(projects) - len(result.Projects),
-		Total:    len(projects),
-		Status:   "success",
-	}, nil
+	return &SyncStats{NewAdded: len(plan.Added), Total: len(plan.Projects), Status: "success"}, nil
 }
 
-func (s *Syncer) fetchDetails(ctx context.Context, repos []githubapi.Repo) ([]mapper.RawProject, error) {
-	var (
-		mu          sync.Mutex
-		wg          sync.WaitGroup
-		sem         = make(chan struct{}, 5)
-		rawProjects []mapper.RawProject
-		firstErr    error
-	)
-
-	for _, repo := range repos {
-		wg.Add(1)
-		go func(r githubapi.Repo) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			languages, err := s.github.GetRepoLanguages(ctx, s.cfg.GitHubUsername, r.Name)
-			if err != nil {
-				log.Printf("WARNING: languages failed for %s: %v", r.Name, err)
-				languages = map[string]int{}
-			}
-
-			readme, err := s.github.GetRepoREADME(ctx, s.cfg.GitHubUsername, r.Name)
-			if err != nil {
-				log.Printf("WARNING: readme failed for %s: %v", r.Name, err)
-			}
-
-			raw := mapper.ToRawProject(r, languages, readme)
-
-			mu.Lock()
-			rawProjects = append(rawProjects, raw)
-			mu.Unlock()
-		}(repo)
+// write returns the named repositories as projects with new texts, by name.
+// GitHub is only asked when there is something to write.
+func (s *Syncer) write(ctx context.Context, pending []string) (map[string]contentful.Project, error) {
+	if len(pending) == 0 {
+		return nil, nil
 	}
 
-	wg.Wait()
-
-	if firstErr != nil {
-		return nil, firstErr
+	all, err := s.github.ListRepos(ctx, s.cfg.GitHubUsername)
+	if err != nil {
+		return nil, fmt.Errorf("list repos: %w", err)
+	}
+	public := make(map[string]githubapi.Repo, len(all))
+	for _, r := range all {
+		public[r.Name] = r
 	}
 
-	return rawProjects, nil
+	written := make(map[string]contentful.Project, len(pending))
+	for _, name := range pending {
+		if _, done := written[name]; done {
+			continue
+		}
+		repo, ok := public[name]
+		if !ok {
+			return nil, fmt.Errorf("%s is chosen in Contentful but is not a public repository of %s", name, s.cfg.GitHubUsername)
+		}
+		log.Printf("Writing the texts of %s...", name)
+		project, err := s.writer.Write(ctx, s.details(ctx, repo))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		written[name] = project
+	}
+	return written, nil
+}
+
+func (s *Syncer) details(ctx context.Context, repo githubapi.Repo) mapper.RawProject {
+	languages, err := s.github.GetRepoLanguages(ctx, s.cfg.GitHubUsername, repo.Name)
+	if err != nil {
+		log.Printf("WARNING: languages failed for %s: %v", repo.Name, err)
+	}
+	readme, err := s.github.GetRepoREADME(ctx, s.cfg.GitHubUsername, repo.Name)
+	if err != nil {
+		log.Printf("WARNING: readme failed for %s: %v", repo.Name, err)
+	}
+	return mapper.ToRawProject(repo, languages, readme)
+}
+
+// merge takes the written texts and keeps the place and the links the project
+// already had, which are set by hand.
+func merge(before, text contentful.Project) contentful.Project {
+	if before.LiveURL != "" {
+		text.LiveURL = before.LiveURL
+	}
+	text.ImageURL = before.ImageURL
+	text.Featured = before.Featured
+	return text
 }

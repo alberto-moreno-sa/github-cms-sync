@@ -3,23 +3,34 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"time"
 
-	servicekit "github.com/alberto-moreno-sa/go-service-kit/contentful"
-	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/contentful"
+	"github.com/alberto-moreno-sa/github-cms-sync/internal/enricher"
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/syncer"
+	servicekit "github.com/alberto-moreno-sa/go-service-kit/contentful"
+	githubapi "github.com/alberto-moreno-sa/go-service-kit/github"
 	"github.com/spf13/cobra"
 )
 
-var forceFlag bool
+var (
+	forceFlag      bool
+	syncDryRunFlag bool
+	saveFlag       string
+	fromFlag       string
+	rewriteFlag    []string
+)
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sync GitHub projects to Contentful",
+	Short: "Send the repositories chosen in Contentful to the site",
+	Long: "Publishes the Projects section of the site with the repositories that are selected and numbered in\n" +
+		"the \"repositories\" entry, in that order. Projects already on the site keep their texts; OpenAI\n" +
+		"writes those of the new ones. Whatever is not chosen leaves the site.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load()
 		if err != nil {
@@ -38,8 +49,24 @@ var syncCmd = &cobra.Command{
 		cmaClient := contentful.NewClient(cfg.SpaceID, cfg.CMAToken)
 
 		// Run sync
-		s := syncer.New(cfg, ghClient, cmaClient)
-		stats, err := s.Run(ctx)
+		s := syncer.New(cfg, ghClient, cmaClient, enricher.New(cfg.OpenAIAPIKey, cfg.OpenAIModel))
+		plan, err := makePlan(ctx, s, fromFlag, rewriteFlag)
+		if err != nil {
+			return fmt.Errorf("sync: %w", err)
+		}
+		if _, err := io.WriteString(cmd.OutOrStdout(), describe(plan)); err != nil {
+			return err
+		}
+		if saveFlag != "" {
+			if err := savePlan(saveFlag, plan); err != nil {
+				return err
+			}
+		}
+		if syncDryRunFlag {
+			return nil
+		}
+
+		stats, err := s.Publish(ctx, plan)
 		if err != nil {
 			return fmt.Errorf("sync: %w", err)
 		}
@@ -54,7 +81,12 @@ var syncCmd = &cobra.Command{
 }
 
 func init() {
-	syncCmd.Flags().BoolVar(&forceFlag, "force", false, "Force update all projects")
+	syncCmd.Flags().BoolVar(&forceFlag, "force", false, "Write every text again with OpenAI")
+	syncCmd.Flags().BoolVar(&syncDryRunFlag, "dry-run", false, "Print what the site would show without publishing it")
+	syncCmd.Flags().StringVar(&saveFlag, "save", "", "Keep what the site would show in this file, to publish it later with --from")
+	syncCmd.Flags().StringVar(&fromFlag, "from", "", "Publish the projects kept in this file as they are, without writing texts again")
+	syncCmd.Flags().StringSliceVar(&rewriteFlag, "rewrite", nil, "Write again the texts of these repositories only")
+	syncCmd.MarkFlagsMutuallyExclusive("from", "force")
 	rootCmd.AddCommand(syncCmd)
 }
 
