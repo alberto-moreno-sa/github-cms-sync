@@ -45,9 +45,6 @@ func Load() (*Config, error) {
 	if cfg.EntryID == "" {
 		return nil, fmt.Errorf("CONTENTFUL_ENTRY_ID is required")
 	}
-	if cfg.GeminiAPIKey == "" {
-		return nil, fmt.Errorf("GEMINI_API_KEY is required")
-	}
 
 	cfg.MaxFeatured = envInt("MAX_FEATURED", 5)
 	cfg.MaxProjects = envInt("MAX_PROJECTS", 15)

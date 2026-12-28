@@ -25,3 +25,23 @@ type ProjectsResult struct {
 	Version   int
 	RawFields map[string]interface{}
 }
+
+// Repository is one line of the selection list: a public repository and
+// whether it should be on the site. Selected has no omitempty on purpose, the
+// flag has to be there to be flipped by hand in Contentful.
+type Repository struct {
+	Name        string `json:"name"`
+	Selected    bool   `json:"selected"`
+	Description string `json:"description"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// RepositoriesResult holds the selection list along with entry metadata
+// needed for the fetch-mutate-put update pattern. EntryID is empty when the
+// entry does not exist yet.
+type RepositoriesResult struct {
+	Repositories []Repository
+	EntryID      string
+	Version      int
+	RawFields    map[string]interface{}
+}

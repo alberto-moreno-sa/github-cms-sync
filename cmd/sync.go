@@ -26,6 +26,10 @@ var syncCmd = &cobra.Command{
 			return fmt.Errorf("config: %w", err)
 		}
 
+		if cfg.GeminiAPIKey == "" {
+			return fmt.Errorf("config: GEMINI_API_KEY is required")
+		}
+
 		if forceFlag {
 			cfg.ForceUpdate = true
 		}

@@ -11,6 +11,22 @@ Go service that syncs GitHub repositories to the Projects section of a CMS (curr
 5. **Sync** the enriched data to Contentful via the CMA (fetch-mutate-put pattern)
 6. **Log** the build result as an audit entry in Contentful
 
+## Choosing the repositories
+
+`repositories` writes the list to choose from: one entry of the `repositories` content type, whose
+JSON field `repositories` holds every public repository that is neither a fork nor archived, latest
+push first.
+
+```json
+{ "name": "cdmx-lidar", "selected": false, "description": "…", "updatedAt": "2026-12-28" }
+```
+
+Set `selected` to `true` in Contentful for the ones you want. Running it again adds new repositories
+as `false`, reorders by push date and keeps every `selected` and `description` as you left them. The
+entry stays a draft, and the Projects section of the site is never touched.
+
+`sync` does not read this list yet: it still publishes the most recent repositories.
+
 ## Requirements
 
 - Go 1.25+
@@ -27,7 +43,7 @@ Copy `.env.example` to `.env` and fill in the values:
 | `CONTENTFUL_SPACE_ID` | Yes | — | Contentful space ID |
 | `CONTENTFUL_CMA_TOKEN` | Yes | — | Contentful Management API token |
 | `CONTENTFUL_ENTRY_ID` | Yes | — | Entry ID or sectionId for the projects section |
-| `GEMINI_API_KEY` | Yes | — | Google Gemini API key |
+| `GEMINI_API_KEY` | For `sync` | — | Google Gemini API key |
 | `MAX_FEATURED` | No | `5` | Number of projects marked as featured |
 | `MAX_PROJECTS` | No | `15` | Maximum number of projects to sync |
 | `FORCE_UPDATE` | No | `false` | Force update all projects |
@@ -43,6 +59,9 @@ make run
 
 # Or directly
 go run . sync
+
+# Refresh the list of repositories to choose from (--dry-run prints it instead)
+go run . repositories
 
 # Force update all projects
 go run . sync --force
@@ -69,6 +88,7 @@ Set these in the repository settings:
 ```
 ├── cmd/
 │   ├── root.go          # Cobra root command
+│   ├── repositories.go  # Refresh the selection list
 │   └── sync.go          # Sync command + build log
 ├── internal/
 │   ├── config/          # Environment configuration
@@ -76,6 +96,7 @@ Set these in the repository settings:
 │   ├── enricher/        # Gemini AI enrichment
 │   ├── heuristic/       # Featured project ranking
 │   ├── mapper/          # GitHub repo → internal model
+│   ├── repolist/        # The list of repositories to choose from
 │   └── syncer/          # Pipeline orchestrator
 ├── main.go
 └── .github/workflows/
