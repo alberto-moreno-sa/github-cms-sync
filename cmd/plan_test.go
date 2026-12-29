@@ -23,7 +23,7 @@ var plan = &syncer.Plan{
 
 func TestDescribeShowsEveryText(t *testing.T) {
 	got := describe(plan)
-	for _, want := range []string{"1. Bee [Featured, Backend]", "Short: short", "Long: long", "Go, SQL", "- fast", "https://b.example", "Written by OpenAI: b", "Leaving the site: old"} {
+	for _, want := range []string{"### 1. Bee (Featured, Backend)", "**Short:** short", "**Long:** long", "**Technologies:** Go, SQL", "- fast", "https://b.example", "Written by OpenAI: b", "Leaving the site: old"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}

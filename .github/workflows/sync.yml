@@ -3,18 +3,78 @@ name: Sync GitHub Projects to Contentful
 on:
   workflow_dispatch:
     inputs:
-      command:
-        description: 'repositories: refresh the list to choose from. sync: send the chosen ones to the site'
-        type: choice
-        options: [repositories, sync]
-        default: repositories
-      force_update:
-        description: 'sync only: write every text again with OpenAI'
+      rewrite:
+        description: 'Repositories whose texts OpenAI writes again, separated by commas'
+        type: string
+        default: ''
+      force:
+        description: 'Write every text again with OpenAI'
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+# Only the newest preview can be approved
+concurrency:
+  group: sync
+  cancel-in-progress: true
+
+env:
+  GITHUB_USERNAME: alberto-moreno-sa
+  MAX_FEATURED: '5'
+
 jobs:
-  sync:
+  preview:
+    runs-on: ubuntu-latest
+    environment: preview
+    outputs:
+      changed: ${{ steps.preview.outputs.changed }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CONTENTFUL_SPACE_ID: ${{ secrets.CONTENTFUL_SPACE_ID }}
+      CONTENTFUL_CMA_TOKEN: ${{ secrets.CONTENTFUL_CMA_TOKEN }}
+      CONTENTFUL_ENTRY_ID: ${{ secrets.CONTENTFUL_ENTRY_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Build
+        run: go build -o sync .
+
+      - name: Refresh the list to choose from
+        run: ./sync repositories
+
+      - name: Write what the site would show
+        id: preview
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REWRITE: ${{ inputs.rewrite }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=(--dry-run --save plan.json)
+          if [ -n "$REWRITE" ]; then args+=(--rewrite "$REWRITE"); fi
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          ./sync sync "${args[@]}" > preview.md
+          cat preview.md >> "$GITHUB_STEP_SUMMARY"
+          if grep -qxF "No changes, the site already shows this." preview.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.preview.outputs.changed == 'true'
+        with:
+          name: plan
+          path: plan.json
+
+  publish:
+    needs: preview
+    if: needs.preview.outputs.changed == 'true'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -27,19 +87,13 @@ jobs:
       - name: Build
         run: go build -o sync .
 
-      - name: Run sync
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+
+      - name: Publish what was approved
         env:
-          GITHUB_USERNAME: alberto-moreno-sa
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CONTENTFUL_SPACE_ID: ${{ secrets.CONTENTFUL_SPACE_ID }}
           CONTENTFUL_CMA_TOKEN: ${{ secrets.CONTENTFUL_CMA_TOKEN }}
           CONTENTFUL_ENTRY_ID: ${{ secrets.CONTENTFUL_ENTRY_ID }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          MAX_FEATURED: '5'
-          FORCE_UPDATE: ${{ inputs.force_update || 'false' }}
-          COMMAND: ${{ inputs.command }}
-        run: ./sync "$COMMAND"
-
-      - name: Summary
-        if: always()
-        run: echo "Sync completed at $(date -u)" >> $GITHUB_STEP_SUMMARY
+        run: ./sync sync --from plan.json

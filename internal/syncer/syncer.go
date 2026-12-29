@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 
 	"github.com/alberto-moreno-sa/github-cms-sync/internal/config"
@@ -33,6 +34,11 @@ type Plan struct {
 	Ignored  []string // half marked in the list, left out
 
 	read *contentful.ProjectsResult
+}
+
+// Changed tells whether the plan differs from what the site shows today.
+func (p *Plan) Changed() bool {
+	return !reflect.DeepEqual(p.Projects, p.read.Projects)
 }
 
 // Syncer orchestrates the chosen repositories → site pipeline.

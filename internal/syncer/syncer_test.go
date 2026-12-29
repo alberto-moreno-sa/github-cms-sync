@@ -236,6 +236,24 @@ func TestPlanStopsBeforeEmptyingTheSite(t *testing.T) {
 	}
 }
 
+func TestChangedTellsWhetherThereIsAnythingToPublish(t *testing.T) {
+	s, _ := syncerWith(`[{"name":"b","selected":true,"order":1}]`, config.Config{})
+	plan, err := s.Plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Changed() {
+		t.Error("old leaves the site, that is a change")
+	}
+	same, err := s.PlanFrom(context.Background(), plan.read.Projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.Changed() {
+		t.Error("the site already shows exactly this")
+	}
+}
+
 func TestPublishSavesThePlanAndPublishesIt(t *testing.T) {
 	s, fake := syncerWith(`[{"name":"b","selected":true,"order":1}]`, config.Config{})
 	plan, err := s.Plan(context.Background())

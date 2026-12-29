@@ -17,6 +17,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// noChanges is looked for by the workflow, to ask for approval only when there
+// is something to publish. Only a dry run says it: without it the plan is always
+// published, so that a run that failed half way can be repeated.
+const noChanges = "No changes, the site already shows this."
+
 var (
 	forceFlag      bool
 	syncDryRunFlag bool
@@ -63,7 +68,11 @@ var syncCmd = &cobra.Command{
 			}
 		}
 		if syncDryRunFlag {
-			return nil
+			if plan.Changed() {
+				return nil
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), noChanges)
+			return err
 		}
 
 		stats, err := s.Publish(ctx, plan)

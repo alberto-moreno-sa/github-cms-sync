@@ -39,7 +39,8 @@ func savePlan(path string, plan *syncer.Plan) error {
 	return nil
 }
 
-// describe is the plan as text, with every word the site would show.
+// describe is the plan as Markdown, with every word the site would show, to be
+// read in a terminal or in the summary of a GitHub Actions run.
 func describe(plan *syncer.Plan) string {
 	var out strings.Builder
 	for i, p := range plan.Projects {
@@ -47,17 +48,13 @@ func describe(plan *syncer.Plan) string {
 		if !p.Featured {
 			place = "More Projects"
 		}
-		fmt.Fprintf(&out, "%d. %s [%s, %s]\n", i+1, p.Name, place, p.Category)
-		out.WriteString("   " + p.GithubURL + "\n")
-		if p.LiveURL != "" {
-			out.WriteString("   " + p.LiveURL + "\n")
-		}
-		out.WriteString("   Short: " + p.ShortDescription + "\n")
-		out.WriteString("   Long: " + p.LongDescription + "\n")
-		out.WriteString("   Technologies: " + strings.Join(p.Technologies, ", ") + "\n")
-		out.WriteString("   Highlights:\n")
+		fmt.Fprintf(&out, "### %d. %s (%s, %s)\n\n", i+1, p.Name, place, p.Category)
+		fmt.Fprintf(&out, "%s %s\n\n", p.GithubURL, p.LiveURL)
+		fmt.Fprintf(&out, "**Short:** %s\n\n", p.ShortDescription)
+		fmt.Fprintf(&out, "**Long:** %s\n\n", p.LongDescription)
+		fmt.Fprintf(&out, "**Technologies:** %s\n\n", strings.Join(p.Technologies, ", "))
 		for _, h := range p.Highlights {
-			out.WriteString("     - " + h + "\n")
+			fmt.Fprintf(&out, "- %s\n", h)
 		}
 		out.WriteString("\n")
 	}
@@ -71,7 +68,7 @@ func describe(plan *syncer.Plan) string {
 		{"Half marked, ignored", plan.Ignored},
 	} {
 		if len(line.names) > 0 {
-			out.WriteString(line.label + ": " + strings.Join(line.names, ", ") + "\n")
+			fmt.Fprintf(&out, "%s: %s\n\n", line.label, strings.Join(line.names, ", "))
 		}
 	}
 	return out.String()

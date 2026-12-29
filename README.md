@@ -79,16 +79,26 @@ go run . sync --from plan.json --rewrite cdmx-lidar --dry-run --save plan.json
 ## CI/CD
 
 - **CI** — Runs on push/PR to `main`: build, lint, test
-- **Sync** — Run by hand from the Actions tab, choosing `repositories` or `sync`; it waits for approval
+- **Sync** — Runs only by hand, from the Actions tab, in two jobs:
+  1. **Preview** refreshes the list in Contentful and writes in the summary of the run every text the
+     site would show. If the site already shows that, the run ends there.
+  2. **Publish** waits for approval and then publishes exactly what the preview shows. A newer run
+     replaces one that is still waiting.
+
+When starting it, `rewrite` takes the names of the repositories whose texts OpenAI writes again, and
+`force` writes all of them.
 
 ### GitHub Actions Secrets
 
-Set these in the `production` environment of the repository:
+`production` requires approval and `preview` does not, so that there is something to read before
+approving. Both only accept protected branches.
 
-- `CONTENTFUL_SPACE_ID`
-- `CONTENTFUL_CMA_TOKEN`
-- `CONTENTFUL_ENTRY_ID`
-- `OPENAI_API_KEY`
+| Secret | `preview` | `production` |
+|---|---|---|
+| `CONTENTFUL_SPACE_ID` | Yes | Yes |
+| `CONTENTFUL_CMA_TOKEN` | Yes | Yes |
+| `CONTENTFUL_ENTRY_ID` | Yes | Yes |
+| `OPENAI_API_KEY` | Yes | No |
 
 `GITHUB_TOKEN` is provided automatically by GitHub Actions.
 
@@ -110,7 +120,7 @@ Set these in the `production` environment of the repository:
 ├── main.go
 └── .github/workflows/
     ├── ci.yml           # Build + lint + test
-    └── sync.yml         # Manual run, with approval
+    └── sync.yml         # Manual run: preview, approval, publish
 ```
 
 ## License
