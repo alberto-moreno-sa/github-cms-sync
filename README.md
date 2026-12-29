@@ -38,6 +38,39 @@ numbered without being selected, is left out and reported.
 - `--rewrite name` writes only that project again; with `--from`, the others stay as reviewed.
 - Each run is logged in Contentful as an audit entry.
 
+## Day to day
+
+Everything is done from the browser: [Actions → Sync GitHub Projects to Contentful](https://github.com/alberto-moreno-sa/github-cms-sync/actions/workflows/sync.yml)
+→ **Run workflow**, and the `repositories` entry in Contentful. The site never changes without your approval.
+
+### Put a new repository on the site
+
+It takes two runs: the first one brings the repository to the list, the second one sends it to the site.
+
+1. **Create it on GitHub**, public and with a good README: OpenAI writes its text from the README and
+   the languages. Private repositories, forks and archived ones never enter the list.
+2. **Run the workflow** with the options as they are. The repository appears in Contentful with
+   `selected: false` and `order: 0`, and the site stays the same.
+3. **Choose it in Contentful:** set `selected` to `true` and give it an `order`. To put it first, give
+   it `1` and renumber the others. Saving is enough, the entry does not need to be published.
+4. **Run the workflow again.** OpenAI writes the text of the new one; the others keep theirs.
+5. **Read the result** in the summary page of the run, below the diagram of the two jobs.
+6. **Approve it:** **Review deployments** → tick `production` → **Approve and deploy**. The site can
+   take up to an hour to show it.
+
+### Change what is already there
+
+| To… | Do this |
+|---|---|
+| Change the order | Edit `order` in Contentful, run the workflow, approve |
+| Take a project off the site | Set its `selected` to `false` and its `order` to `0`, run the workflow, approve |
+| Write a text again | Run the workflow with the name of the repository in `rewrite`, read it, approve |
+| Turn down a text | Do not approve; run the workflow again with that name in `rewrite` |
+| Write every text again | Run the workflow with `force` ticked, read them, approve |
+
+A text already on the site is not updated when its repository changes; use `rewrite` for that. When
+nothing changes, the run says "No changes, the site already shows this." and asks for no approval.
+
 ## Requirements
 
 - Go 1.25+
