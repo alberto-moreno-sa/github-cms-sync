@@ -158,4 +158,7 @@ approving. Both only accept protected branches.
 
 ## License
 
-Private repository.
+Copyright © 2026 Alberto Moreno.
+
+Released under the GNU General Public License, version 2 only ([LICENSE](LICENSE)), the license the
+Linux kernel uses. SPDX: `GPL-2.0-only`.
